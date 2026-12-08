@@ -23,13 +23,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view --repo thongtech/go-legacy-win7 --json tagName,assets \
-            --jq '.tagName, (.assets[].name)'
           gh release download --repo thongtech/go-legacy-win7 \
-            --pattern '*linux*amd64*.tar.gz' --dir /tmp
+            --pattern '*linux_amd64.tar.gz' --dir /tmp
           mkdir -p /opt/golegacy
-          tar -xzf /tmp/*.tar.gz -C /opt/golegacy --strip-components=1
-          /opt/golegacy/bin/go version
+          tar -xzf /tmp/go-legacy-win7-*.linux_amd64.tar.gz -C /opt/golegacy
+          GOBIN=$(find /opt/golegacy -type f -path '*/bin/go' | head -1)
+          echo "Go encontrado em: $GOBIN"
+          GOROOT_FOUND=$(dirname "$(dirname "$GOBIN")")
+          echo "GOROOT=$GOROOT_FOUND" >> "$GITHUB_ENV"
+          echo "$GOROOT_FOUND/bin" >> "$GITHUB_PATH"
+          "$GOBIN" version
           echo "go.mod pede:"; grep -E '^(go|toolchain) ' go.mod
 
       - name: Compilar x64 e x86
@@ -37,7 +40,7 @@ jobs:
           CGO_ENABLED: "0"
           GOTOOLCHAIN: local
         run: |
-          export PATH=/opt/golegacy/bin:$PATH
+          go version
           GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o rclone-win7-x64.exe .
           GOOS=windows GOARCH=386   go build -trimpath -ldflags "-s -w" -o rclone-win7-x86.exe .
 
