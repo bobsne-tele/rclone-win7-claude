@@ -1,0 +1,47 @@
+name: Build Win7
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Repositório com o código"
+        default: "bobsne-tele/rclone-telegram"
+      ref:
+        description: "Branch ou tag"
+        default: "main"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o código do rclone-telegram
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repo }}
+          ref: ${{ inputs.ref }}
+
+      - name: Baixar Go com patch para Win7
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view --repo thongtech/go-legacy-win7 --json tagName,assets \
+            --jq '.tagName, (.assets[].name)'
+          gh release download --repo thongtech/go-legacy-win7 \
+            --pattern '*linux*amd64*.tar.gz' --dir /tmp
+          mkdir -p /opt/golegacy
+          tar -xzf /tmp/*.tar.gz -C /opt/golegacy --strip-components=1
+          /opt/golegacy/bin/go version
+          echo "go.mod pede:"; grep -E '^(go|toolchain) ' go.mod
+
+      - name: Compilar x64 e x86
+        env:
+          CGO_ENABLED: "0"
+          GOTOOLCHAIN: local
+        run: |
+          export PATH=/opt/golegacy/bin:$PATH
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o rclone-win7-x64.exe .
+          GOOS=windows GOARCH=386   go build -trimpath -ldflags "-s -w" -o rclone-win7-x86.exe .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rclone-win7
+          path: rclone-win7-*.exe
