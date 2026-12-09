@@ -35,6 +35,46 @@ jobs:
           "$GOBIN" version
           echo "go.mod pede:"; grep -E '^(go|toolchain) ' go.mod
 
+      - name: Remendar go.uber.org/atomic (alinhamento 64 bits no x86)
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          go mod download go.uber.org/atomic
+          SRC=$(go list -m -f '{{.Dir}}' go.uber.org/atomic)
+          echo "Fonte original: $SRC"
+          rm -rf /tmp/uber-atomic-patched
+          cp -r "$SRC" /tmp/uber-atomic-patched
+          chmod -R u+w /tmp/uber-atomic-patched
+          cat > /tmp/patch_uber.py <<'PYEOF'
+          import sys
+          d = sys.argv[1]
+
+          def patch(fn, T, t, sub_expr):
+              p = d + "/" + fn
+              s = open(p).read()
+              s = s.replace("\tv " + t + "\n}", "\tv atomic." + T + "\n}")
+              s = s.replace("return &" + T + "{v: val}",
+                            "i := &" + T + "{}\n\ti.v.Store(val)\n\treturn i")
+              s = s.replace("atomic.Load" + T + "(&i.v)", "i.v.Load()")
+              s = s.replace("atomic.Add" + T + "(&i.v, delta)", "i.v.Add(delta)")
+              s = s.replace("atomic.Add" + T + "(&i.v, " + sub_expr + ")",
+                            "i.v.Add(" + sub_expr + ")")
+              s = s.replace("atomic.CompareAndSwap" + T + "(&i.v, old, new)",
+                            "i.v.CompareAndSwap(old, new)")
+              s = s.replace("atomic.Store" + T + "(&i.v, val)", "i.v.Store(val)")
+              s = s.replace("atomic.Swap" + T + "(&i.v, val)", "i.v.Swap(val)")
+              assert "&i.v" not in s, "sobrou &i.v em " + fn
+              assert "v atomic." + T in s, "campo nao trocado em " + fn
+              open(p, "w").write(s)
+
+          patch("int64.go", "Int64", "int64", "-delta")
+          patch("uint64.go", "Uint64", "uint64", "^(delta - 1)")
+          print("uber atomic remendado")
+          PYEOF
+          python3 /tmp/patch_uber.py /tmp/uber-atomic-patched
+          go mod edit -replace go.uber.org/atomic=/tmp/uber-atomic-patched
+          grep -n "replace" go.mod
+
       - name: Instalar mingw
         run: |
           sudo apt-get update
