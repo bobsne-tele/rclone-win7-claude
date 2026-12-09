@@ -35,14 +35,21 @@ jobs:
           "$GOBIN" version
           echo "go.mod pede:"; grep -E '^(go|toolchain) ' go.mod
 
-      - name: Compilar x64 e x86
+      - name: Instalar mingw
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
+
+      - name: Compilar x64 e x86 com mount
         env:
-          CGO_ENABLED: "0"
+          CGO_ENABLED: "1"
           GOTOOLCHAIN: local
         run: |
           go version
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o rclone-win7-x64.exe .
-          GOOS=windows GOARCH=386   go build -trimpath -ldflags "-s -w" -o rclone-win7-x86.exe .
+          GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
+            go build -tags cmount -trimpath -ldflags "-s -w" -o rclone-win7-x64.exe .
+          GOOS=windows GOARCH=386 CC=i686-w64-mingw32-gcc \
+            go build -tags cmount -trimpath -ldflags "-s -w" -o rclone-win7-x86.exe .
 
       - uses: actions/upload-artifact@v4
         with:
