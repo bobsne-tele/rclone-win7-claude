@@ -8,6 +8,15 @@ on:
       ref:
         description: "Branch ou tag"
         default: "main"
+      versao:
+        description: "Versão que vai no nome dos arquivos"
+        default: "v1.76.1"
+      release_tag:
+        description: "Tag da release (deixe vazio para não publicar)"
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -75,6 +84,27 @@ jobs:
           go mod edit -replace go.uber.org/atomic=/tmp/uber-atomic-patched
           grep -n "replace" go.mod
 
+      - name: Gerar ícone e versão do Windows (resource .syso)
+        continue-on-error: true
+        env:
+          CGO_ENABLED: "0"
+          GOTOOLCHAIN: local
+          VERSAO: ${{ inputs.versao }}
+        run: |
+          go mod download github.com/rclone/rclone
+          RC=$(go list -m -f '{{.Dir}}' github.com/rclone/rclone)
+          echo "rclone em: $RC"
+          rm -rf /tmp/rclone-src && cp -r "$RC" /tmp/rclone-src
+          chmod -R u+w /tmp/rclone-src
+          OUT="$GITHUB_WORKSPACE"
+          V="${VERSAO#v}"; V="${V:-1.76.1}"
+          ICO=/tmp/rclone-src/graphics/logo/ico/logo_symbol_color.ico
+          ls -la "$ICO"
+          cd /tmp/rclone-src
+          go run bin/resource_windows.go -arch amd64 -version "$V" -icon "$ICO" -syso "$OUT/resource_windows_amd64.syso"
+          go run bin/resource_windows.go -arch 386   -version "$V" -icon "$ICO" -syso "$OUT/resource_windows_386.syso"
+          ls -la "$OUT"/resource_windows_*.syso
+
       - name: Instalar mingw
         run: |
           sudo apt-get update
@@ -88,14 +118,44 @@ jobs:
           CGO_ENABLED: "1"
           GOTOOLCHAIN: local
           CGO_CFLAGS: "-I/tmp/winfsp/inc/fuse -I/tmp/winfsp/inc"
+          VERSAO: ${{ inputs.versao }}
         run: |
           go version
+          ls -la resource_windows_*.syso || echo "SEM ICONE: syso nao foi gerado"
           GOOS=windows GOARCH=amd64 CC=x86_64-w64-mingw32-gcc \
-            go build -tags cmount -trimpath -ldflags "-s -w" -o rclone-win7-x64.exe .
+            go build -tags cmount -trimpath -ldflags "-s -w" \
+            -o "rclone-telegram-claude-${VERSAO}-win7-x64.exe" .
           GOOS=windows GOARCH=386 CC=i686-w64-mingw32-gcc \
-            go build -tags cmount -trimpath -ldflags "-s -w" -o rclone-win7-x86.exe .
+            go build -tags cmount -trimpath -ldflags "-s -w" \
+            -o "rclone-telegram-claude-${VERSAO}-win7-x86.exe" .
+
+      - name: Gerar checksums
+        run: sha256sum rclone-telegram-claude-*.exe > SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rclone-win7
-          path: rclone-win7-*.exe
+          name: rclone-telegram-claude-win7
+          path: |
+            rclone-telegram-claude-*.exe
+            SHA256SUMS.txt
+
+      - name: Publicar release
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSAO: ${{ inputs.versao }}
+        run: |
+          cat > /tmp/notes.md <<'NOTES'
+          Builds do rclone-telegram para Windows 7, com suporte a mount.
+
+          - *-win7-x64.exe: Windows 7 de 64 bits
+          - *-win7-x86.exe: Windows 7 de 32 bits
+          - Para usar o mount, instale o WinFsp 1.12 (1.12.22339).
+          - Compilado com Go com patch para Win7 (go-legacy-win7).
+          - O build inclui um remendo de alinhamento de 64 bits (go.uber.org/atomic) para o x86.
+          NOTES
+          gh release create "${{ inputs.release_tag }}" \
+            rclone-telegram-claude-*.exe SHA256SUMS.txt \
+            --repo "${{ github.repository }}" \
+            --title "rclone-telegram-claude ${VERSAO} para Windows 7 (x64 e x86)" \
+            --notes-file /tmp/notes.md
